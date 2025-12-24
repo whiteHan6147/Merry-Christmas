@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Luxury Christmas - Grand Interactive</title>
+    
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700;900&family=Noto+Serif+SC:wght@900&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg: #050202;
+            --gold: #FFD700;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: var(--bg);
+            font-family: 'Cinzel', serif;
+            user-select: none;
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        /* UI Layer */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .header {
+            position: absolute;
+            top: 5%;
+            width: 100%;
+            text-align: center;
+            z-index: 15;
+        }
+
+        h1 {
+            font-family: 'Noto Serif SC', serif;
+            font-size: clamp(2.5rem, 5vw, 4rem);
+            color: transparent;
+            background: linear-gradient(180deg, #FFFFF0 0%, #FFD700 40%, #B8860B 100%);
+            -webkit-background-clip: text;
+            margin: 0;
+            filter: drop-shadow(0 0 20px rgba(255, 215, 0, 0.5));
+            opacity: 0;
+            animation: fadeIn 2s ease forwards 1s;
+        }
+
+        .subtitle {
+            color: #D4AF37;
+            letter-spacing: 0.3em;
+            font-size: 1.2rem;
+            margin-top: 10px;
+            text-transform: uppercase;
+            font-weight: 700;
+            opacity: 0;
+            animation: fadeIn 2s ease forwards 1.5s;
+        }
+
+        @keyframes fadeIn { to { opacity: 1; } }
+
+        /* Controls */
+        #controls-hint {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            background: linear-gradient(90deg, rgba(20, 10, 5, 0.9), rgba(20,10,5,0));
+            border-left: 3px solid var(--gold);
+            padding: 20px;
+            color: #eee;
+        }
+        .row { display: flex; align-items: center; margin: 8px 0; font-size: 0.9rem; }
+        .icon { width: 30px; text-align: center; margin-right: 10px; font-size: 1.2em; text-shadow: 0 0 10px gold;}
+        .cmd { color: var(--gold); font-weight: 800; margin-right: 10px; min-width: 60px; }
+
+        /* Loader */
+        #loader {
+            position: absolute;
+            inset: 0;
+            background: #000;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            transition: opacity 1s;
+        }
+        .spinner {
+            width: 60px;
+            height: 60px;
+            border: 2px solid #222;
+            border-top: 3px solid var(--gold);
+            border-radius: 50%;
+            animation: spin 1s infinite cubic-bezier(0.4, 0.0, 0.2, 1);
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Webcam - MOVED TO BOTTOM RIGHT */
+        #webcam-container {
+            position: absolute;
+            bottom: 30px;  /* Changed back to bottom */
+            right: 30px;   /* Stay right */
+            width: 160px;
+            height: 120px;
+            border: 2px solid var(--gold);
+            background: #000;
+            transform: scaleX(-1);
+            z-index: 20;
+            opacity: 0.8;
+            box-shadow: 0 0 20px rgba(255, 215, 0, 0.2);
+        }
+        video { width: 100%; height: 100%; object-fit: cover; }
+    </style>
+    
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+            "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/+esm"
+        }
+    }
+    </script>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="spinner"></div>
+        <div style="margin-top: 25px; color: #D4AF37; letter-spacing: 4px; font-size: 0.9rem; font-family: 'Cinzel'">LUXURY EDITION</div>
+    </div>
+
+    <div id="ui-layer">
+        <div class="header">
+            <h1>圣诞快乐</h1>
+            <div class="subtitle">Merry Christmas</div>
+        </div>
+        <div id="controls-hint">
+            <div class="row"><span class="icon">✊</span><span class="cmd">FIST</span> TREE MODE</div>
+            <div class="row"><span class="icon">🖐</span><span class="cmd">OPEN</span> EXPLODE</div>
+            <div class="row"><span class="icon">✌️</span><span class="cmd">V-SIGN</span> TEXT MESSAGE</div>
+            <div class="row"><span class="icon">🫰</span><span class="cmd">HEART</span> LOVE</div>
+        </div>
+    </div>
+
+    <div id="webcam-container"><video id="webcam" autoplay playsinline></video></div>
+    <div id="canvas-container"></div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+
+        const CONFIG = {
+            colors: {
+                emerald: new THREE.Color('#003311'),
+                gold: new THREE.Color('#FFD700'),
+                red: new THREE.Color('#800020'), 
+            },
+            counts: {
+                foliage: 14000,
+                gifts: 120,    
+                balls: 250,    
+                lights: 600,   
+                snow: 800
+            }
+        };
+
+        class App {
+            constructor() {
+                this.container = document.getElementById('canvas-container');
+                this.width = window.innerWidth;
+                this.height = window.innerHeight;
+                this.time = 0;
+                this.state = 'tree'; 
+                this.handOffset = new THREE.Vector2(0,0);
+
+                this.initThree();
+                this.initAssets(); 
+                this.initMediaPipe();
+                
+                window.addEventListener('resize', this.onResize.bind(this));
+            }
+
+            initThree() {
+                this.scene = new THREE.Scene();
+                this.scene.fog = new THREE.FogExp2(0x050202, 0.015);
+
+                this.camera = new THREE.PerspectiveCamera(50, this.width / this.height, 0.1, 1000);
+                this.camera.position.set(0, 2, 55);
+
+                this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+                this.renderer.setSize(this.width, this.height);
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+                this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                this.renderer.toneMappingExposure = 1.2;
+                this.container.appendChild(this.renderer.domElement);
+
+                // Lighting
+                const ambient = new THREE.AmbientLight(0xffffff, 0.3);
+                this.scene.add(ambient);
+
+                const keyLight = new THREE.DirectionalLight(0xFFD700, 3.0);
+                keyLight.position.set(10, 20, 20);
+                this.scene.add(keyLight);
+
+                const rimLight = new THREE.SpotLight(0x800020, 10.0);
+                rimLight.position.set(-15, 10, -5);
+                this.scene.add(rimLight);
+
+                // Post Processing
+                const renderPass = new RenderPass(this.scene, this.camera);
+                const bloomPass = new UnrealBloomPass(
+                    new THREE.Vector2(this.width, this.height), 
+                    1.3, 0.4, 0.7 
+                );
+                
+                this.composer = new EffectComposer(this.renderer);
+                this.composer.addPass(renderPass);
+                this.composer.addPass(bloomPass);
+            }
+
+            // --- GENERATORS ---
+
+            generateTextPoints() {
+                const w = 1024; 
+                const h = 256;
+                const canvas = document.createElement('canvas');
+                canvas.width = w; canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                
+                ctx.fillStyle = '#000000'; ctx.fillRect(0,0, w, h);
+                ctx.font = '900 160px "Noto Serif SC", serif';
+                ctx.fillStyle = '#FFFFFF';
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText("圣诞快乐", w/2, h/2);
+                
+                const data = ctx.getImageData(0,0, w, h).data;
+                const points = [];
+                const step = 3;
+
+                // Increased scale (0.07) for larger text
+                for(let y=0; y<h; y+=step) {
+                    for(let x=0; x<w; x+=step) {
+                        if(data[(y*w + x)*4] > 100) {
+                            points.push(new THREE.Vector3(
+                                (x - w/2) * 0.07 + (Math.random()-0.5)*0.1, 
+                                -(y - h/2) * 0.07 + 3 + (Math.random()-0.5)*0.1, 
+                                (Math.random()-0.5) * 1.5
+                            ));
+                        }
+                    }
+                }
+                return points.sort(() => Math.random() - 0.5);
+            }
+
+            // Generate a Frame/Ring for heavy ornaments to sit on during Text mode
+            generateTextFramePoints(count) {
+                const points = [];
+                for(let i=0; i<count; i++) {
+                    const angle = (i / count) * Math.PI * 2;
+                    // Ellipse shape: width 45, height 12
+                    const rx = 40 + Math.random() * 5;
+                    const ry = 12 + Math.random() * 4;
+                    points.push(new THREE.Vector3(
+                        Math.cos(angle) * rx,
+                        Math.sin(angle) * ry + 3, // Center vertically with text
+                        (Math.random()-0.5) * 5   // Depth
+                    ));
+                }
+                return points.sort(() => Math.random() - 0.5);
+            }
+
+            generateTreeSurfacePoints(count) {
+                const points = [];
+                const h = 40; const w = 16;
+                for(let i=0; i<count; i++) {
+                    const y = (i/count) * h - h/2;
+                    const relY = (y + h/2) / h;
+                    const radius = (1 - relY) * w;
+                    const theta = i * 2.39996;
+                    const r = radius * (0.85 + 0.15 * Math.random());
+                    points.push(new THREE.Vector3(r * Math.cos(theta), y, r * Math.sin(theta)));
+                }
+                return points.sort(() => Math.random() - 0.5);
+            }
+
+            generateTreeVolumePoints(count) {
+                const points = [];
+                const h = 40; const w = 15;
+                for(let i=0; i<count; i++) {
+                    const y = (Math.random()) * h - h/2;
+                    const relY = (y + h/2) / h;
+                    const radius = (1 - relY) * w;
+                    const theta = Math.random() * Math.PI * 2;
+                    const r = radius * Math.sqrt(Math.random()); 
+                    points.push(new THREE.Vector3(r * Math.cos(theta), y, r * Math.sin(theta)));
+                }
+                return points;
+            }
+
+            getChaosPos() {
+                const r = 50 + Math.random() * 20;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                return new THREE.Vector3(
+                    r * Math.sin(phi) * Math.cos(theta),
+                    r * Math.sin(phi) * Math.sin(theta),
+                    r * Math.cos(phi)
+                );
+            }
+
+            getHeartPoint() {
+                 const t = Math.random() * Math.PI * 2;
+                 const x = 16 * Math.pow(Math.sin(t), 3);
+                 const y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                 const s = Math.cbrt(Math.random()) * 0.8;
+                 return new THREE.Vector3(x*s, y*s+5, (Math.random()-0.5)*8);
+            }
+
+            initAssets() {
+                const textPts = this.generateTextPoints();
+                const totalOrnaments = CONFIG.counts.gifts + CONFIG.counts.balls + CONFIG.counts.lights;
+                
+                const treeSurfacePts = this.generateTreeSurfacePoints(totalOrnaments);
+                const treeVolumePts = this.generateTreeVolumePoints(CONFIG.counts.foliage);
+                
+                // IMPORTANT: Frame points for heavy ornaments
+                const textFramePts = this.generateTextFramePoints(CONFIG.counts.gifts + CONFIG.counts.balls);
+
+                const getTarget = (arr, i) => arr[i % arr.length];
+
+                // 1. FOLIAGE (Particles) - Forms the Text
+                const fCount = CONFIG.counts.foliage;
+                const fGeo = new THREE.BufferGeometry();
+                const fPos = new Float32Array(fCount*3);
+                const fCol = new Float32Array(fCount*3);
+                const fSize = new Float32Array(fCount);
+                const fPhase = new Float32Array(fCount);
+                this.foliageData = [];
+
+                for(let i=0; i<fCount; i++) {
+                    const chaos = this.getChaosPos();
+                    fPos[i*3]=chaos.x; fPos[i*3+1]=chaos.y; fPos[i*3+2]=chaos.z;
+                    
+                    let c = CONFIG.colors.emerald.clone();
+                    if(Math.random()>0.8) c = CONFIG.colors.gold.clone();
+
+                    fCol[i*3]=c.r; fCol[i*3+1]=c.g; fCol[i*3+2]=c.b;
+                    fSize[i] = 0.3 + Math.random()*0.4;
+                    fPhase[i] = Math.random() * Math.PI * 2;
+                    
+                    this.foliageData.push({
+                        current: chaos.clone(),
+                        targets: {
+                            tree: treeVolumePts[i],
+                            text: getTarget(textPts, i), // Foliage forms text
+                            heart: this.getHeartPoint(),
+                            chaos: chaos
+                        }
+                    });
+                }
+                fGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3));
+                fGeo.setAttribute('color', new THREE.BufferAttribute(fCol, 3));
+                fGeo.setAttribute('size', new THREE.BufferAttribute(fSize, 1));
+                fGeo.setAttribute('phase', new THREE.BufferAttribute(fPhase, 1));
+
+                const fMat = new THREE.ShaderMaterial({
+                    uniforms: { uTime: {value:0}, uPix: {value: this.renderer.getPixelRatio()} },
+                    vertexShader: `
+                        uniform float uTime; uniform float uPix;
+                        attribute float size; attribute float phase; attribute vec3 color;
+                        varying vec3 vColor;
+                        void main() {
+                            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                            float blink = 0.8 + 0.4 * sin(uTime * 3.0 + phase);
+                            gl_PointSize = size * blink * (300.0 / -mv.z) * uPix;
+                            gl_Position = projectionMatrix * mv;
+                            vColor = color;
+                            if(size > 0.6) vColor *= 1.8; // Bright points
+                        }
+                    `,
+                    fragmentShader: `
+                        varying vec3 vColor;
+                        void main() {
+                            if(length(gl_PointCoord - 0.5) > 0.5) discard;
+                            gl_FragColor = vec4(vColor, 1.0);
+                        }
+                    `,
+                    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+                });
+                this.foliageSys = new THREE.Points(fGeo, fMat);
+                this.scene.add(this.foliageSys);
+
+                // 2. ORNAMENTS
+                let surfIdx = 0;
+                let frameIdx = 0;
+
+                const setupInstanced = (count, geo, mat, type) => {
+                    const mesh = new THREE.InstancedMesh(geo, mat, count);
+                    const data = [];
+                    for(let i=0; i<count; i++) {
+                        const chaos = this.getChaosPos();
+                        
+                        // LOGIC:
+                        // Gifts/Balls -> Frame around text
+                        // Lights -> Part of text highlight
+                        let txtTarget;
+                        if (type === 'light') {
+                            txtTarget = getTarget(textPts, i + fCount); // Add sparkle to text
+                        } else {
+                            txtTarget = getTarget(textFramePts, frameIdx++); // Frame the text
+                        }
+
+                        data.push({
+                            current: chaos.clone(),
+                            targets: {
+                                tree: getTarget(treeSurfacePts, surfIdx++), 
+                                text: txtTarget,
+                                heart: this.getHeartPoint(),
+                                chaos: chaos
+                            },
+                            rotOffset: new THREE.Euler(Math.random()*6, Math.random()*6, 0),
+                            scale: 1.0
+                        });
+                        
+                        if(type === 'gift' || type === 'ball') {
+                            const isGold = Math.random() > 0.4;
+                            mesh.setColorAt(i, isGold ? CONFIG.colors.gold : CONFIG.colors.red);
+                        }
+                    }
+                    this.scene.add(mesh);
+                    return { mesh, data };
+                };
+
+                const matSolid = new THREE.MeshStandardMaterial({ 
+                    roughness: 0.15, metalness: 0.9, envMapIntensity: 1.0 
+                });
+                const matLight = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+                // GIFTS (Larger) - Frame Text
+                this.giftSys = setupInstanced(CONFIG.counts.gifts, new THREE.BoxGeometry(1.2, 1.2, 1.2), matSolid, 'gift');
+                
+                // BALLS (Medium) - Frame Text
+                this.ballSys = setupInstanced(CONFIG.counts.balls, new THREE.SphereGeometry(0.7, 32, 32), matSolid, 'ball');
+                
+                // LIGHTS (Small) - Highlight Text
+                this.lightSys = setupInstanced(CONFIG.counts.lights, new THREE.SphereGeometry(0.25, 8, 8), matLight, 'light');
+
+                // 3. SNOW
+                const sGeo = new THREE.BufferGeometry();
+                const sPos = new Float32Array(CONFIG.counts.snow*3);
+                for(let i=0; i<CONFIG.counts.snow; i++) {
+                    sPos[i*3] = (Math.random()-0.5)*100;
+                    sPos[i*3+1] = (Math.random()-0.5)*100;
+                    sPos[i*3+2] = (Math.random()-0.5)*100;
+                }
+                sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+                this.snowSys = new THREE.Points(sGeo, new THREE.PointsMaterial({color:0xffffff, size:0.4, transparent:true, opacity:0.6}));
+                this.scene.add(this.snowSys);
+            }
+
+            async initMediaPipe() {
+                const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm");
+                this.landmarker = await HandLandmarker.createFromOptions(vision, {
+                    baseOptions: {
+                        modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+                        delegate: "GPU"
+                    },
+                    runningMode: "VIDEO",
+                    numHands: 1
+                });
+                if(navigator.mediaDevices?.getUserMedia) {
+                    const vid = document.getElementById('webcam');
+                    vid.srcObject = await navigator.mediaDevices.getUserMedia({video: {width:320, height:240}});
+                    vid.onloadeddata = () => {
+                        document.getElementById('loader').style.opacity = '0';
+                        setTimeout(()=>document.getElementById('loader').remove(), 1000);
+                        this.animate();
+                    }
+                }
+            }
+
+            detectGesture(lm) {
+                if(!lm || !lm.length) return null;
+                const h = lm[0];
+                const isExt = (t,p) => Math.hypot(h[t].x-h[0].x, h[t].y-h[0].y) > Math.hypot(h[p].x-h[0].x, h[p].y-h[0].y);
+                const f = [isExt(4,2), isExt(8,6), isExt(12,10), isExt(16,14), isExt(20,18)];
+                const count = f.filter(Boolean).length;
+                
+                const pinch = Math.hypot(h[8].x-h[4].x, h[8].y-h[4].y) < 0.05;
+                if(pinch) return 'heart';
+                if(f[1] && f[2] && !f[3] && !f[4]) return 'text'; 
+                if(count >= 4) return 'chaos';
+                if(count <= 1) return 'tree';
+                return this.state;
+            }
+
+            updateInstanced(sys, speed) {
+                const dum = new THREE.Object3D();
+                for(let i=0; i<sys.mesh.count; i++) {
+                    const d = sys.data[i];
+                    const t = d.targets[this.state];
+                    d.current.lerp(t, speed);
+                    dum.position.copy(d.current);
+                    
+                    if(this.state === 'tree') {
+                        dum.rotation.set(
+                            d.rotOffset.x + Math.sin(this.time + i)*0.1,
+                            d.rotOffset.y + this.time * 0.2,
+                            d.rotOffset.z
+                        );
+                    } else if (this.state === 'text') {
+                        // Slow rotation in frame
+                        dum.rotation.x += 0.01; dum.rotation.y += 0.01;
+                    } else {
+                        dum.rotation.x += 0.05; dum.rotation.y += 0.05;
+                    }
+                    
+                    dum.scale.setScalar(d.scale);
+                    dum.updateMatrix();
+                    sys.mesh.setMatrixAt(i, dum.matrix);
+                }
+                sys.mesh.instanceMatrix.needsUpdate = true;
+            }
+
+            animate() {
+                requestAnimationFrame(this.animate.bind(this));
+                this.time += 0.015;
+
+                if(this.landmarker) {
+                    const vid = document.getElementById('webcam');
+                    if(vid.currentTime>0) {
+                        const res = this.landmarker.detectForVideo(vid, performance.now());
+                        if(res.landmarks.length) {
+                            const ns = this.detectGesture(res.landmarks);
+                            if(ns) this.state = ns;
+                            const l = res.landmarks[0][0];
+                            this.handOffset.x += ((l.x-0.5)*2 - this.handOffset.x)*0.1;
+                            this.handOffset.y += ((l.y-0.5)*2 - this.handOffset.y)*0.1;
+                        }
+                    }
+                }
+
+                // Camera Logic: Zoom out more for Text so frame fits
+                const tgtZ = this.state === 'text' ? 95 : 55;
+                this.camera.position.z += (tgtZ - this.camera.position.z)*0.05;
+                this.camera.position.x += (-this.handOffset.x*5 - this.camera.position.x)*0.05;
+                this.camera.position.y += (this.handOffset.y*3+2 - this.camera.position.y)*0.05;
+                this.camera.lookAt(0,4,0);
+
+                const pos = this.foliageSys.geometry.attributes.position.array;
+                for(let i=0; i<CONFIG.counts.foliage; i++) {
+                    const d = this.foliageData[i];
+                    d.current.lerp(d.targets[this.state], 0.08);
+                    if(this.state === 'tree') d.current.x += Math.sin(this.time*2 + d.current.y)*0.01;
+                    pos[i*3]=d.current.x; pos[i*3+1]=d.current.y; pos[i*3+2]=d.current.z;
+                }
+                this.foliageSys.geometry.attributes.position.needsUpdate = true;
+                this.foliageSys.material.uniforms.uTime.value = this.time;
+
+                this.updateInstanced(this.giftSystem, 0.04);
+                this.updateInstanced(this.ballSystem, 0.06);
+                this.updateInstanced(this.lightSystem, 0.09);
+
+                const sPos = this.snowSys.geometry.attributes.position.array;
+                for(let i=0; i<CONFIG.counts.snow; i++) {
+                    sPos[i*3+1] -= 0.15;
+                    if(sPos[i*3+1] < -40) sPos[i*3+1] = 40;
+                }
+                this.snowSys.geometry.attributes.position.needsUpdate = true;
+
+                this.composer.render();
+            }
+
+            onResize() {
+                this.width = window.innerWidth;
+                this.height = window.innerHeight;
+                this.camera.aspect = this.width / this.height;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(this.width, this.height);
+                this.composer.setSize(this.width, this.height);
+            }
+            
+            get giftSystem() { return this.giftSys; }
+            get ballSystem() { return this.ballSys; }
+            get lightSystem() { return this.lightSys; }
+        }
+
+        new App();
+    </script>
+</body>
+</html>
